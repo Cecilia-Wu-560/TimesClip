@@ -1,0 +1,89 @@
+# ETT Dataset Configuration
+
+# Data configuration
+data:
+  # Dataset name
+  dataset_name: "ett"
+  
+  # Data path
+  path: "data/raw/ett"
+  
+  # Number of variables
+  nvars: 7
+  
+  # Sequence length (history)
+  seq_len: 384
+  
+  # Prediction length (horizon)
+  pred_len: 96
+  
+  # History length
+  history: 96
+  
+  # Patch length
+  patch_len: 16
+  
+  # Stride
+  stride: 8
+  
+  # Window normalization
+  window_norm: 64
+
+# Model configuration
+model:
+  # Model name
+  name: "TimesCLIP"
+  
+  # Dimension of the model
+  d_model: 512
+  
+  # Vision transformer model path
+  vit_model: "/root/wll/TimesClip_code/local_models/clip-vit-base-patch32"
+  
+  # Text model path
+  text_model: "/root/wll/TimesClip_code/local_models/clip-text-vit-base-patch32"
+  
+  # Projector dimension
+  projector_dim: 512
+  
+  # Number of heads
+  num_heads: 8
+  
+  # Number of layers
+  num_layers: 6
+
+# Training configuration
+training:
+  # Batch size
+  batch_size: 32
+  
+  # Learning rate
+  learning_rate: 0.001
+  
+  # Number of epochs
+  epochs: 3
+  
+  # Warmup steps
+  warmup_steps: 1000
+  
+  # Weight decay
+  weight_decay: 0.0001
+  
+  # Early stopping patience
+  early_stopping_patience: 10
+
+# Hardware configuration
+hardware:
+  # Use GPU
+  gpu: true
+  
+  # GPU device ID
+  gpu_id: 0
+
+# Logging configuration
+logging:
+  # Log interval
+  log_interval: 100
+  
+  # Save checkpoint interval
+  save_interval: 10
