@@ -1,18 +1,62 @@
-# 临时目录
-TimesClip_clean/
-backup/
-
-# Python 缓存
+# Python
 __pycache__/
 *.py[cod]
-*.class
-
-# 虚拟环境
-.venv/
-venv/
+*$py.class
+*.so
+.Python
 env/
+venv/
+ENV/
+env.bak/
+venv.bak/
 
-# 日志和临时文件
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Data files
+checkpoints/
+data/cache/
+data/processed/
 logs/
-*.log
-tmp/
+predictions.npy
+
+# Model files
+local_models/
+
+# Training artifacts
+training_log_*.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints
+
+# Temporary files
+*.tmp
+*.temp
+
+# Large files
+*.pth
+*.pt
+*.h5
+*.pkl
+*.pickle
+
+# Documentation
+build/
+dist/
+*.egg-info/
+
+# Test files
+test_*
+*_test.py
+
+# Configurations (keep only necessary configs)
+configs/*_temp.yaml
+configs/*_ultrafast.yaml
+configs/optimized_final.yaml

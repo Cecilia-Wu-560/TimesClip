@@ -6,6 +6,7 @@ import torch.nn as nn
 import os
 from transformers import CLIPTextModel, CLIPTextConfig
 from typing import Optional, Tuple
+from ..utils.model_manager import get_cached_text_model
 
 
 class LanguageEncoder(nn.Module):
@@ -16,22 +17,20 @@ class LanguageEncoder(nn.Module):
                  model_name: str = "openai/clip-vit-base-patch32",
                  projector_dim: int = 512,
                  patch_len: int = 16,
-                 fine_tune_layers: int = 2):
+                 fine_tune_layers: int = 2,
+                 freeze_text: bool = True):
         """
         Args:
             model_name: Name of the CLIP text model
             projector_dim: Dimension of the token embedding layer
             patch_len: Length of each time series patch
             fine_tune_layers: Number of final layers to fine-tune
+            freeze_text: Whether to freeze the text encoder
         """
         super().__init__()
         
-        # Load pre-trained CLIP text model
-        # Check if model_name is a local path
-        if os.path.exists(model_name):
-            self.text_encoder = CLIPTextModel.from_pretrained(model_name, local_files_only=True)
-        else:
-            self.text_encoder = CLIPTextModel.from_pretrained(model_name)
+        # Load pre-trained CLIP text model using cache manager
+        self.text_encoder = get_cached_text_model(model_name, freeze_text, device=None)
         
         # Replace token embedding layer with a linear layer for continuous embeddings
         self.text_encoder.text_model.embeddings.token_embedding = nn.Linear(patch_len, projector_dim)
@@ -86,6 +85,10 @@ class LanguageEncoder(nn.Module):
                 - CLS token features of shape [B, projector_dim]
                 - All token features of shape [B, M+1, projector_dim]
         """
+        # Ensure input is on the same device as the model
+        device = next(self.parameters()).device
+        patches = patches.to(device)
+        
         B, M, _ = patches.shape
         
         # Convert patches to embeddings
@@ -125,19 +128,21 @@ class MultiVariateLanguageEncoder(nn.Module):
                  model_name: str = "openai/clip-vit-base-patch32",
                  projector_dim: int = 512,
                  patch_len: int = 16,
-                 fine_tune_layers: int = 2):
+                 fine_tune_layers: int = 2,
+                 freeze_text: bool = True):
         """
         Args:
             model_name: Name of the CLIP text model
             projector_dim: Dimension of the token embedding layer
             patch_len: Length of each time series patch
             fine_tune_layers: Number of final layers to fine-tune
+            freeze_text: Whether to freeze the text encoder
         """
         super().__init__()
         
         # Single language encoder for processing individual series
         self.language_encoder = LanguageEncoder(
-            model_name, projector_dim, patch_len, fine_tune_layers
+            model_name, projector_dim, patch_len, fine_tune_layers, freeze_text
         )
         
         # Store dimensions
@@ -156,6 +161,10 @@ class MultiVariateLanguageEncoder(nn.Module):
                 - CLS token features of shape [B, N, projector_dim]
                 - All token features of shape [B, N, M+1, projector_dim]
         """
+        # Ensure input is on the same device as the model
+        device = next(self.parameters()).device
+        patches = patches.to(device)
+        
         B, N, M, patch_len = patches.shape
         
         # Reshape to process all series at once

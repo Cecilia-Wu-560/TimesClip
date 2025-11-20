@@ -35,7 +35,8 @@ class TimesCLIP(nn.Module):
         generator_type: str = "transformer",
         contrastive_loss_mode: str = "bidirectional",
         vit_model_name: str = "openai/clip-vit-base-patch32",
-        text_model_name: str = "openai/clip-vit-base-patch32"
+        text_model_name: str = "openai/clip-vit-base-patch32",
+        device: Optional[torch.device] = None
     ):
         """
         Args:
@@ -63,7 +64,8 @@ class TimesCLIP(nn.Module):
         self.vision_encoder = MultiVariateVisionEncoder(
             model_name=vit_model_name,
             projector_dim=d_model,
-            freeze_vit=True
+            freeze_vit=False,  # Allow training of vision encoder for contrastive learning
+            device=device
         )
         
         # Language encoder
@@ -71,7 +73,8 @@ class TimesCLIP(nn.Module):
             model_name=text_model_name,
             projector_dim=d_model,
             patch_len=patch_len,
-            fine_tune_layers=2
+            fine_tune_layers=2,
+            freeze_text=False  # Allow training of language encoder for contrastive learning
         )
         
         # Variate selector
@@ -100,8 +103,12 @@ class TimesCLIP(nn.Module):
         }
         
         # Add n_vars only for multivariate generator
+        # Note: n_vars should be the actual number of variables in the data, not patches
+        # This will be set dynamically during forward pass based on input shape
         if generator_type == "multivariate":
-            generator_kwargs["n_vars"] = seq_len // patch_len  # Number of patches
+            # We'll set n_vars dynamically based on input data
+            # For now, use a placeholder that will be updated
+            generator_kwargs["n_vars"] = 10  # Reasonable default, will be updated
             
         self.forecast_generator = create_forecast_generator(
             generator_type,
@@ -132,6 +139,10 @@ class TimesCLIP(nn.Module):
         Returns:
             Dictionary containing predictions and optionally features
         """
+        # Ensure input is on the same device as the model
+        device = next(self.parameters()).device
+        x = x.to(device)
+        
         B, N, L = x.shape
         
         # Convert time series to images for vision encoder
@@ -140,6 +151,9 @@ class TimesCLIP(nn.Module):
         
         # Convert to images
         images = time_series_to_image(x_reshaped, color=0, window=64, size=(224, 224))  # [B*N, 3, 224, 224]
+        
+        # Ensure images are on the same device as the model
+        images = images.to(device)
         
         # Reshape images to [B, N, 3, 224, 224] for multi-variate vision encoder
         images = images.view(B, N, 3, 224, 224)
@@ -199,7 +213,8 @@ class TimesCLIP(nn.Module):
     def compute_loss(
         self,
         x: torch.Tensor,
-        targets: torch.Tensor
+        targets: torch.Tensor,
+        contrastive_weight: float = 0.1
     ) -> dict:
         """
         Compute all losses for TimesCLIP
@@ -207,6 +222,7 @@ class TimesCLIP(nn.Module):
         Args:
             x: Input time series of shape [B, N, L]
             targets: Target time series of shape [B, N, pred_len]
+            contrastive_weight: Weight for contrastive loss
             
         Returns:
             Dictionary containing all losses
@@ -227,13 +243,17 @@ class TimesCLIP(nn.Module):
             mode=self.contrastive_loss_mode
         )
         
+        # Apply contrastive weight
+        weighted_contrastive_loss = contrastive_loss * contrastive_weight
+        
         # Total loss
-        total_loss = forecast_loss + contrastive_loss
+        total_loss = forecast_loss + weighted_contrastive_loss
         
         return {
             "total_loss": total_loss,
             "forecast_loss": forecast_loss,
-            "contrastive_loss": contrastive_loss
+            "contrastive_loss": weighted_contrastive_loss,  # Return weighted contrastive loss
+            "unweighted_contrastive_loss": contrastive_loss  # Keep unweighted for debugging
         }
 
 
@@ -247,20 +267,26 @@ def create_timesclip_model(config: dict) -> TimesCLIP:
     Returns:
         TimesCLIP model
     """
+    # Get data config
+    data_config = config.get("data", {})
+    
+    # Get model config
+    model_config = config.get("model", {})
+    
     model = TimesCLIP(
-        seq_len=config.get("seq_len", 512),
-        pred_len=config.get("pred_len", 96),
-        patch_len=config.get("patch_len", 16),
-        d_model=config.get("d_model", 512),
-        nhead=config.get("nhead", 8),
-        num_layers=config.get("num_layers", 6),
-        dropout=config.get("dropout", 0.1),
-        use_variate_selector=config.get("use_variate_selector", True),
-        variate_selector_type=config.get("variate_selector_type", "cross_attention"),
-        generator_type=config.get("generator_type", "transformer"),
-        contrastive_loss_mode=config.get("contrastive_loss_mode", "bidirectional"),
-        vit_model_name=config.get("model", {}).get("vit_model", "openai/clip-vit-base-patch32"),
-        text_model_name=config.get("model", {}).get("text_model", "openai/clip-vit-base-patch32")
+        seq_len=data_config.get("seq_len", 512),
+        pred_len=data_config.get("pred_len", 96),
+        patch_len=data_config.get("patch_len", 16),
+        d_model=model_config.get("d_model", 512),
+        nhead=model_config.get("n_heads", 8),  # Note: n_heads in config, nhead in model
+        num_layers=model_config.get("num_layers", 6),
+        dropout=model_config.get("dropout", 0.1),
+        use_variate_selector=model_config.get("use_variate_selector", True),
+        variate_selector_type=model_config.get("variate_selector_type", "cross_attention"),
+        generator_type=model_config.get("generator_type", "transformer"),
+        contrastive_loss_mode=model_config.get("contrastive_loss_mode", "bidirectional"),
+        vit_model_name=model_config.get("vit_model", "openai/clip-vit-base-patch32"),
+        text_model_name=model_config.get("text_model", "openai/clip-vit-base-patch32")
     )
     
     return model

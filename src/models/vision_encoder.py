@@ -6,6 +6,7 @@ import torch.nn as nn
 import os
 from transformers import CLIPVisionModel, CLIPVisionConfig
 from typing import Optional, Tuple
+from ..utils.model_manager import get_cached_vision_model
 
 
 class VisionEncoder(nn.Module):
@@ -15,21 +16,19 @@ class VisionEncoder(nn.Module):
     def __init__(self, 
                  model_name: str = "openai/clip-vit-base-patch32",
                  projector_dim: int = 512,
-                 freeze_vit: bool = True):
+                 freeze_vit: bool = True,
+                 device: Optional[torch.device] = None):
         """
         Args:
             model_name: Name of the CLIP vision model
             projector_dim: Dimension of the projection layer
             freeze_vit: Whether to freeze the ViT backbone
+            device: Target device for the model
         """
         super().__init__()
         
-        # Load pre-trained CLIP vision model
-        # Check if model_name is a local path
-        if os.path.exists(model_name):
-            self.vit = CLIPVisionModel.from_pretrained(model_name, local_files_only=True)
-        else:
-            self.vit = CLIPVisionModel.from_pretrained(model_name)
+        # Load pre-trained CLIP vision model using cache manager
+        self.vit = get_cached_vision_model(model_name, freeze_vit, device)
         
         # Freeze ViT backbone if specified
         if freeze_vit:
@@ -58,12 +57,19 @@ class VisionEncoder(nn.Module):
         Returns:
             Projected CLS token of shape [B, projector_dim]
         """
+        # Ensure input is on the same device as the model
+        device = next(self.parameters()).device
+        images = images.to(device)
+        
         # Process with ViT
         with torch.set_grad_enabled(not self.vit.training):
             vit_outputs = self.vit(images, output_hidden_states=False)
         
         # Get CLS token (first token)
         cls_token = vit_outputs.last_hidden_state[:, 0, :]  # [B, vit_hidden_size]
+        
+        # Ensure cls_token is on the same device as projector
+        cls_token = cls_token.to(next(self.projector.parameters()).device)
         
         # Project to target dimension
         projected_cls = self.projector(cls_token)  # [B, projector_dim]
@@ -78,17 +84,19 @@ class MultiVariateVisionEncoder(nn.Module):
     def __init__(self,
                  model_name: str = "openai/clip-vit-base-patch32",
                  projector_dim: int = 512,
-                 freeze_vit: bool = True):
+                 freeze_vit: bool = True,
+                 device: Optional[torch.device] = None):
         """
         Args:
             model_name: Name of the CLIP vision model
             projector_dim: Dimension of the projection layer
             freeze_vit: Whether to freeze the ViT backbone
+            device: Target device for the model
         """
         super().__init__()
         
         # Single vision encoder for processing individual series
-        self.vision_encoder = VisionEncoder(model_name, projector_dim, freeze_vit)
+        self.vision_encoder = VisionEncoder(model_name, projector_dim, freeze_vit, device)
         
         # Store dimensions
         self.projector_dim = projector_dim
@@ -104,6 +112,10 @@ class MultiVariateVisionEncoder(nn.Module):
         Returns:
             Vision features of shape [B, N, projector_dim]
         """
+        # Ensure input is on the same device as the model
+        device = next(self.parameters()).device
+        images = images.to(device)
+        
         B, N, C, H, W = images.shape
         
         # Reshape to process all images at once
