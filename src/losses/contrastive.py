@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-
+#双向InfoNCE损失
 class BidirectionalInfoNCE(nn.Module):
     """
     Bidirectional InfoNCE loss for aligning vision and text features
@@ -35,31 +35,26 @@ class BidirectionalInfoNCE(nn.Module):
         vision_features = F.normalize(vision_features, dim=-1)
         text_features = F.normalize(text_features, dim=-1)
         
-        # Compute loss for each variable
-        total_loss = 0.0
-        for i in range(N):
-            vi = vision_features[:, i, :]  # [B, D]
-            ti = text_features[:, i, :]    # [B, D]
-            
-            # Compute logits
-            logits = torch.matmul(vi, ti.t()) / self.temperature  # [B, B]
-            
-            # Labels for positive pairs
-            labels = torch.arange(B, device=logits.device)
-            
-            # Compute InfoNCE loss in both directions
-            loss_v2t = F.cross_entropy(logits, labels)
-            loss_t2v = F.cross_entropy(logits.t(), labels)
-            
-            # Add to total loss
-            total_loss += (loss_v2t + loss_t2v) / 2.0
+        # Reshape to [B*N, D] for batch-wise contrastive learning
+        vision_flat = vision_features.view(B * N, D)  # [B*N, D]
+        text_flat = text_features.view(B * N, D)     # [B*N, D]
         
-        # Average over variables
-        total_loss = total_loss / N
+        # Compute similarity matrix
+        logits = torch.matmul(vision_flat, text_flat.t()) / self.temperature  # [B*N, B*N]
+        
+        # Create labels: each vision feature should match its corresponding text feature
+        labels = torch.arange(B * N, device=logits.device)
+        
+        # Compute loss in both directions
+        loss_v2t = F.cross_entropy(logits, labels)
+        loss_t2v = F.cross_entropy(logits.t(), labels)
+        
+        # Average the two directions
+        total_loss = (loss_v2t + loss_t2v) / 2.0
         
         return total_loss
 
-
+#变量对齐InfoNCE损失
 class VariableAlignedInfoNCE(nn.Module):
     """
     InfoNCE loss that aligns features across variables
@@ -93,13 +88,13 @@ class VariableAlignedInfoNCE(nn.Module):
         vision_flat = vision_features.view(B * N, D)
         text_flat = text_features.view(B * N, D)
         
-        # Compute logits
+        # Compute similarity matrix
         logits = torch.matmul(vision_flat, text_flat.t()) / self.temperature  # [B*N, B*N]
         
-        # Labels for positive pairs
+        # Create labels: each feature should match its corresponding feature
         labels = torch.arange(B * N, device=logits.device)
         
-        # Compute InfoNCE loss in both directions
+        # Compute loss in both directions using cross_entropy (more stable)
         loss_v2t = F.cross_entropy(logits, labels)
         loss_t2v = F.cross_entropy(logits.t(), labels)
         

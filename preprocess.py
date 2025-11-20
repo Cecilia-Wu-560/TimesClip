@@ -46,8 +46,12 @@ def load_dataset(data_path: str, dataset_name: str, config: dict = None):
     # Handle different dataset types
     if dataset_name.lower() == "m4" or dataset_name.lower() == "m4_shortterm" or dataset_name.lower().startswith("m4_"):
         return load_m4_data(data_path, config)
-    elif dataset_name.lower() == "ett":
-        return load_ett_data(data_path)
+    elif dataset_name.lower() == "ett" or dataset_name.lower().startswith("ett"):
+        # For ETT datasets, extract the specific file name from config
+        data_file = None
+        if config and "data" in config and "data_file" in config["data"]:
+            data_file = config["data"]["data_file"]
+        return load_ett_data(data_path, data_file)
     elif dataset_name.lower() == "pems":
         return load_pems_data(data_path)
     elif dataset_name.lower() in ["epf", "exchange", "traffic", "weather"]:
@@ -168,17 +172,20 @@ def load_time_series_from_dataframe(df):
     
     return data
 
-def load_ett_data(data_path: str):
+def load_ett_data(data_path: str, data_file: str = None):
     """
     Load ETT dataset from CSV files
     
     Args:
         data_path: Path to ETT dataset file
+        data_file: Specific CSV file to load (e.g., "ETTm1.csv", "ETTm2.csv")
         
     Returns:
         Tuple of (train_data, test_data) as lists of time series
     """
     print(f"Loading ETT data from {data_path}")
+    if data_file:
+        print(f"Loading specific file: {data_file}")
     
     # Check for train/test subdirectories
     train_path = os.path.join(data_path, "train")
@@ -198,9 +205,20 @@ def load_ett_data(data_path: str):
         print(f"No CSV files found in {data_path}")
         return None, None
     
-    # Load the first CSV file (assuming it contains all the data)
-    csv_file = os.path.join(data_path, csv_files[0])
-    print(f"Loading data from {csv_file}")
+    # If specific data file is provided, use it
+    if data_file:
+        if data_file in csv_files:
+            csv_file = os.path.join(data_path, data_file)
+            print(f"Loading specific file: {csv_file}")
+        else:
+            print(f"Warning: {data_file} not found in {data_path}. Available files: {csv_files}")
+            # Fall back to first available file
+            csv_file = os.path.join(data_path, csv_files[0])
+            print(f"Loading first available file: {csv_file}")
+    else:
+        # Load the first CSV file (default behavior)
+        csv_file = os.path.join(data_path, csv_files[0])
+        print(f"Loading first available file: {csv_file}")
     
     try:
         # Load CSV file

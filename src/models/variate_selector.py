@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-
+#交叉注意力变量选择器
 class CrossAttentionVariateSelector(nn.Module):
     """
     Variate Selector using Cross-Attention mechanism

@@ -8,6 +8,7 @@ import pandas as pd
 from typing import List, Tuple, Optional
 from .visualize import time_series_to_image
 from .tokenize import patch_time_series, LayerNorm1D
+from .window_norm import WindowNormalization, WindowNormDatasetWrapper
 
 
 class TimeSeriesDataset(Dataset):
@@ -19,7 +20,8 @@ class TimeSeriesDataset(Dataset):
                  targets: torch.Tensor,
                  history_length: int = 96,
                  prediction_length: int = 96,
-                 window_norm: int = 64,
+                 window_norm: bool = True,
+                 window_size: int = 96,
                  patch_len: int = 16,
                  stride: int = 8):
         """
@@ -28,7 +30,8 @@ class TimeSeriesDataset(Dataset):
             targets: Target values tensor of shape [B, N, S]
             history_length: Length of historical data
             prediction_length: Length of prediction horizon
-            window_norm: Window size for normalization
+            window_norm: Whether to use window normalization (论文标准方法)
+            window_size: Window size for normalization
             patch_len: Length of each patch
             stride: Stride between patches
         """
@@ -37,11 +40,16 @@ class TimeSeriesDataset(Dataset):
         self.history_length = history_length
         self.prediction_length = prediction_length
         self.window_norm = window_norm
+        self.window_size = window_size
         self.patch_len = patch_len
         self.stride = stride
         
-        # Layer normalization
-        self.layer_norm = LayerNorm1D(history_length)
+        # 论文标准：窗口归一化
+        if window_norm:
+            self.normalizer = WindowNormalization(window_size=window_size)
+        else:
+            # 备用：Layer normalization
+            self.normalizer = LayerNorm1D(history_length)
         
         # Tokenizer
         self.tokenizer = patch_time_series
@@ -51,18 +59,27 @@ class TimeSeriesDataset(Dataset):
     
     def __getitem__(self, idx):
         # Get time series and target
-        x = self.data[idx]  # [N, T]
-        y = self.targets[idx]  # [N, S]
+        # Handle single batch case: data shape is [1, N, T]
+        if self.data.dim() == 3 and self.data.size(0) == 1:
+            x = self.data[0]  # [N, T]
+            y = self.targets[0]  # [N, T] (same as data for autoregressive prediction)
+        else:
+            x = self.data[idx]  # [N, T]
+            y = self.targets[idx]  # [N, T]
         
         # Debug: Print shapes
         # print(f"Data shape: {x.shape}")
         # print(f"Targets shape: {y.shape}")
         
-        # Take historical data
+        # Take historical data for input
         x_hist = x[:, -self.history_length:]  # [N, history_length]
         
-        # Normalize
-        x_norm = self.layer_norm(x_hist)  # [N, history_length]
+        # Take future data for prediction target
+        # For autoregressive prediction, we predict the next prediction_length steps
+        y_target = y[:, -self.prediction_length:]  # [N, prediction_length]
+        
+        # 论文标准：窗口归一化
+        x_norm = self.normalizer(x_hist)  # [N, history_length]
         
         # Create patches
         x_patches = self.tokenizer(x_norm, self.patch_len, self.stride)  # [N, M, patch_len]
@@ -73,26 +90,51 @@ class TimeSeriesDataset(Dataset):
             'x': x_hist,  # [N, history_length] - This will be converted to images by the model
             'x_norm': x_norm,  # [N, history_length]
             'x_patches': x_patches,  # [N, M, patch_len]
-            'y': y  # [N, prediction_length]
+            'y': y_target  # [N, prediction_length]
         }
 
 
-def create_data_loader(dataset: TimeSeriesDataset, 
-                       batch_size: int = 32, 
-                       shuffle: bool = True, 
-                       num_workers: int = 0) -> DataLoader:
+def create_data_loader(data: torch.Tensor,
+                       targets: torch.Tensor,
+                       seq_len: int = 96,
+                       pred_len: int = 96,
+                       batch_size: int = 32,
+                       shuffle: bool = True,
+                       num_workers: int = 0,
+                       window_norm: bool = True,
+                       window_size: int = 96,
+                       patch_len: int = 16,
+                       stride: int = 8) -> DataLoader:
     """
     Create DataLoader for time series dataset
     
     Args:
-        dataset: TimeSeriesDataset instance
+        data: Time series data tensor
+        targets: Target values tensor
+        seq_len: Input sequence length
+        pred_len: Prediction length
         batch_size: Batch size
         shuffle: Whether to shuffle data
         num_workers: Number of worker processes
+        window_norm: Whether to use window normalization (论文标准方法)
+        window_size: Window size for normalization
+        patch_len: Length of each patch
+        stride: Stride between patches
         
     Returns:
         DataLoader instance
     """
+    dataset = TimeSeriesDataset(
+        data=data,
+        targets=targets,
+        history_length=seq_len,
+        prediction_length=pred_len,
+        window_norm=window_norm,
+        window_size=window_size,
+        patch_len=patch_len,
+        stride=stride
+    )
+    
     return DataLoader(
         dataset,
         batch_size=batch_size,
@@ -130,6 +172,72 @@ def load_m4_dataset(data_path: str,
     print(f"Loaded targets shape: {targets.shape}")
     
     return data, targets
+
+
+def load_dataset_with_cache(dataset_name: str, data_type: str = "train", 
+                           cache_dir: str = "data/cache") -> torch.Tensor:
+    """
+    带缓存的数据加载函数
+    
+    Args:
+        dataset_name: 数据集名称
+        data_type: 数据类型 (train/val/test)
+        cache_dir: 缓存目录
+        
+    Returns:
+        数据张量
+    """
+    import os
+    from pathlib import Path
+    
+    # 创建缓存目录
+    cache_path = Path(cache_dir)
+    cache_path.mkdir(parents=True, exist_ok=True)
+    
+    # 缓存文件名
+    cache_file = cache_path / f"{dataset_name}_{data_type}.pt"
+    
+    # 检查缓存是否存在
+    if cache_file.exists():
+        print(f"📦 从缓存加载数据: {cache_file}")
+        return torch.load(cache_file)
+    
+    # 原始数据加载逻辑
+    if dataset_name.startswith("ett"):
+        data_path = os.path.join("data", "raw", "ett", data_type)
+    else:
+        data_path = os.path.join("data", "raw", dataset_name, data_type)
+    
+    if not os.path.exists(data_path):
+        print(f"原始数据未找到: {data_path}")
+        return None
+    
+    csv_files = sorted([f for f in os.listdir(data_path) if f.endswith('.csv')])
+    if not csv_files:
+        print(f"无CSV文件: {data_path}")
+        return None
+    
+    # 查找匹配的数据集文件
+    matching_files = [f for f in csv_files if dataset_name.lower() in f.lower()]
+    if not matching_files:
+        print(f"未找到 {dataset_name} 的CSV文件")
+        return None
+    
+    csv_file = matching_files[0]
+    file_path = os.path.join(data_path, csv_file)
+    
+    import pandas as pd
+    df = pd.read_csv(file_path)
+    
+    # 转换为张量格式 [B, N, T]
+    data_values = df.iloc[:, 1:].values.astype('float32').T
+    data_tensor = torch.from_numpy(data_values).unsqueeze(0)
+    
+    # 保存到缓存
+    torch.save(data_tensor, cache_file)
+    print(f"💾 数据已缓存: {cache_file}")
+    
+    return data_tensor
 
 
 if __name__ == "__main__":

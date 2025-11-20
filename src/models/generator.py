@@ -76,12 +76,12 @@ class MultivariateForecastGenerator(nn.Module):
     """
     Forecasting Generator for multivariate time series
     """
-    def __init__(self, d_model: int, pred_len: int, n_vars: int, dropout: float = 0.1):
+    def __init__(self, d_model: int, pred_len: int, n_vars: int = 10, dropout: float = 0.1):
         """
         Args:
             d_model: Dimension of the model
             pred_len: Length of prediction horizon
-            n_vars: Number of variables in multivariate time series
+            n_vars: Maximum number of variables (default 10, will adapt to input)
             dropout: Dropout rate
         """
         super().__init__()
@@ -89,11 +89,9 @@ class MultivariateForecastGenerator(nn.Module):
         self.pred_len = pred_len
         self.n_vars = n_vars
         
-        # Separate generators for each variable
-        self.variable_generators = nn.ModuleList([
-            ForecastGenerator(d_model, pred_len, dropout) 
-            for _ in range(n_vars)
-        ])
+        # Use a single generator that can handle any number of variables
+        # This is more flexible than separate generators for each variable
+        self.generator = ForecastGenerator(d_model, pred_len, dropout)
         
         # Cross-variable attention to capture dependencies
         self.cross_var_attention = nn.MultiheadAttention(
@@ -124,19 +122,15 @@ class MultivariateForecastGenerator(nn.Module):
         )
         attended_features = self.layer_norm(encoded_features + attended_features)
         
-        # Apply separate generators for each variable
+        # Generate predictions for each variable using the same generator
         predictions = []
-        for i, generator in enumerate(self.variable_generators):
-            if i < N:  # Only process available variables
-                var_pred = generator(attended_features[:, i:i+1, :])  # [B, 1, pred_len]
-                predictions.append(var_pred)
-            else:
-                # For additional variables not in input, use zero padding
-                zero_pred = torch.zeros(B, 1, self.pred_len, device=encoded_features.device)
-                predictions.append(zero_pred)
+        for i in range(N):
+            # Apply generator to each variable
+            var_pred = self.generator(attended_features[:, i:i+1, :])  # [B, 1, pred_len]
+            predictions.append(var_pred)
         
         # Combine predictions
-        predictions = torch.cat(predictions, dim=1)  # [B, n_vars, pred_len]
+        predictions = torch.cat(predictions, dim=1)  # [B, N, pred_len]
         
         return predictions
 
@@ -157,18 +151,43 @@ class DirectForecastGenerator(nn.Module):
         self.pred_len = pred_len
         
         if hidden_dim is None:
-            hidden_dim = d_model * 2
+            hidden_dim = d_model * 4  # 增加隐藏层维度以增强表达能力
             
-        # MLP for direct prediction
+        # 增强的MLP架构，增加层数和表达能力
         self.mlp = nn.Sequential(
             nn.Linear(d_model, hidden_dim),
-            nn.ReLU(),
-            nn.Dropout(0.1),
+            nn.LayerNorm(hidden_dim),
+            nn.GELU(),
+            nn.Dropout(0.2),
+            
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.LayerNorm(hidden_dim),
+            nn.GELU(),
+            nn.Dropout(0.2),
+            
             nn.Linear(hidden_dim, hidden_dim // 2),
-            nn.ReLU(),
+            nn.LayerNorm(hidden_dim // 2),
+            nn.GELU(),
             nn.Dropout(0.1),
-            nn.Linear(hidden_dim // 2, pred_len)
+            
+            nn.Linear(hidden_dim // 2, hidden_dim // 4),
+            nn.LayerNorm(hidden_dim // 4),
+            nn.GELU(),
+            nn.Dropout(0.1),
+            
+            nn.Linear(hidden_dim // 4, pred_len)
         )
+        
+        # 初始化权重以增加输出范围
+        self._initialize_weights()
+        
+    def _initialize_weights(self):
+        """初始化权重以增加输出范围"""
+        for module in self.mlp:
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight, gain=2.0)  # 增加增益以扩大输出范围
+                if module.bias is not None:
+                    nn.init.constant_(module.bias, 0)
         
     def forward(self, encoded_features: torch.Tensor) -> torch.Tensor:
         """

@@ -1,0 +1,80 @@
+# TimesCLIP ETTm1 多步长配置文件
+# 此配置文件整合了四种预测步长的配置，减少代码冗余
+
+data:
+  # 数据集基本信息
+  dataset_name: "ettm1"
+  data_file: "ETTM1.csv"
+  
+  # 序列配置（基础配置，训练时会根据具体步长调整）
+  seq_len: 96           # 输入序列长度
+  pred_len: 96          # 预测序列长度（训练时会根据horizon调整）
+  patch_len: 16         # Patch长度
+  stride: 8             # Patch步长
+  history: 336          # 历史数据长度
+  
+  # 数据预处理配置
+  window_norm: true     # 是否使用窗口归一化
+  window_size: 96       # 窗口归一化大小（训练时会根据horizon调整）
+  horizon: 96           # 预测步长（训练时会根据具体步长调整）
+
+model:
+  # 模型架构配置
+  d_model: 512          # 模型维度
+  n_heads: 8            # 注意力头数
+  num_layers: 6         # Transformer层数
+  d_ff: 2048            # 前馈网络维度
+  dropout: 0.1          # Dropout率
+  activation: "gelu"     # 激活函数
+  
+  # CLIP模型配置
+  vit_model: "./local_models/clip-vit-base-patch32"
+  text_model: "./local_models/clip-text-vit-base-patch32"
+  freeze_vision: false  # 是否冻结视觉编码器
+  freeze_text: false    # 是否冻结文本编码器
+  
+  # 特征选择器配置
+  use_variate_selector: true
+  variate_selector_type: "cross_attention"
+  generator_type: "direct"
+  
+  # 对比学习配置
+  contrastive_loss_mode: "bidirectional"
+  contrastive_weight: 0.0001
+
+training:
+  # 训练参数
+  batch_size: 32
+  learning_rate: 5e-4
+  weight_decay: 1e-5
+  num_epochs: 100
+  patience: 15
+  lr_scheduler: "cosine"
+  warmup_steps: 500
+  
+  # 损失权重
+  loss_weights:
+    forecast: 1.0
+    contrastive: 0.05
+  
+  # 模型保存
+  save_dir: "./checkpoints"
+  model_name: "timesclip_ettm1_multi_horizon"  # 模型名称（训练时会根据horizon调整）
+
+evaluation:
+  # 评估参数
+  eval_batch_size: 32
+
+performance:
+  # 性能优化配置
+  mixed_precision: true
+  num_workers: 4
+
+# 多步长配置说明
+# 此配置文件支持四种预测步长：96, 192, 336, 720
+# 在训练时，系统会自动根据指定的horizon调整以下参数：
+# - data.pred_len: 设置为horizon值
+# - data.horizon: 设置为horizon值  
+# - data.window_size: 设置为horizon值
+# - training.model_name: 添加horizon后缀
+# 这样可以避免为每个步长创建单独的配置文件，减少代码冗余
